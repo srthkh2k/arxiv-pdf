@@ -94,6 +94,10 @@ type ArxivInfo struct {
 	Published time.Time
 }
 
+func (a *ArxivInfo) IDVersion() string {
+	return a.ID + a.Version
+}
+
 func ParseArxivLine(line string) (*ArxivInfo, error) {
 	line = strings.TrimSpace(line)
 	line = strings.TrimPrefix(line, "[")

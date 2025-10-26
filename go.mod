@@ -4,9 +4,8 @@ go 1.24.7
 
 require (
 	github.com/mmcdole/gofeed v1.3.0
-	github.com/orijtech/arxiv v0.0.0-20180404200544-d693f8446e6b
 	github.com/pdfcpu/pdfcpu v0.11.0
-	github.com/srthk29/arxiv v0.0.0-20251024022548-b6f8eda9cd19
+	github.com/srthk29/arxiv v0.0.0-20251026044904-92f4d6c14c04
 	github.com/unidoc/unipdf/v4 v4.4.0
 	golang.org/x/tools v0.38.0
 )
@@ -15,7 +14,6 @@ require (
 	github.com/PuerkitoBio/goquery v1.8.0 // indirect
 	github.com/andybalholm/cascadia v1.3.1 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
-	github.com/golang/groupcache v0.0.0-20200121045136-8c9f03a8e57e // indirect
 	github.com/h2non/filetype v1.1.3 // indirect
 	github.com/hhrutter/lzw v1.0.0 // indirect
 	github.com/hhrutter/pkcs7 v0.2.0 // indirect
@@ -35,7 +33,6 @@ require (
 	github.com/unidoc/pkcs7 v0.3.0 // indirect
 	github.com/unidoc/timestamp v0.0.0-20200412005513-91597fd3793a // indirect
 	github.com/unidoc/unitype v0.5.1 // indirect
-	go.opencensus.io v0.24.0 // indirect
 	golang.org/x/crypto v0.43.0 // indirect
 	golang.org/x/image v0.30.0 // indirect
 	golang.org/x/net v0.46.0 // indirect

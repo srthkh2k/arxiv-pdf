@@ -3,13 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"html/template"
 	"io"
 	"log"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,10 +32,13 @@ func uploadFormHandler(w http.ResponseWriter, r *http.Request) {
 	tmpl.Execute(w, nil)
 }
 
-func pdfInfo(f []byte, header *multipart.FileHeader) (string, error) {
+var ErrArxivIdNotFound = errors.New("arXivId not found")
+var ErrNoAnnotations = errors.New("no annotations found")
+
+func GetArxivIdFromPdfInfo(fileBytes []byte, fileName string) (string, error) {
 	pdfinfo, err := api.PDFInfo(
-		bytes.NewReader(f),
-		header.Filename,
+		bytes.NewReader(fileBytes),
+		fileName,
 		[]string{"1"},
 		true,
 		nil,
@@ -45,45 +47,47 @@ func pdfInfo(f []byte, header *multipart.FileHeader) (string, error) {
 		return "", err
 	}
 
-	//info := ToShort(pdfinfo)
-
 	arXivURL, ok := pdfinfo.Properties["arXivID"]
 	if !ok {
-		return "", errors.New("arXivID not found")
+		return "", ErrArxivIdNotFound
 	}
-
-	// w.Write([]byte("arXivURL found in PDFInfo: " + arXivURL + "\n\n"))
 
 	arXivId, err := arXivIdentifer_NewerIdFormat(arXivURL)
 	if err != nil {
-		return "", errors.New("error parsing arXivURL")
+		return "", ErrArxivIdNotFound
 	}
 
 	return arXivId, nil
-
-	// w.Write([]byte("arXivID: " + arXivId + "\n\n"))
-
-	// id, _ := SplitArxivIDVersion(arXivId)
-
-	// bytes, _ := json.MarshalIndent((info), "", "\t")
-	// w.Write(bytes)
 }
 
-func annotations(f []byte, _ *multipart.FileHeader) ([]string, error) {
+func GetArxivIdFromAnnotations(fileBytes []byte, _ string) (string, error) {
+	annots, err := LinkAnnotationsForPageNums(fileBytes, []string{"1"})
+	if err != nil {
+		return "", err
+	}
+
+	for _, annot := range annots {
+		if arXivId, err := arXivIdentifer_NewerIdFormat(annot); err == nil {
+			return arXivId, nil
+		}
+	}
+
+	return "", ErrArxivIdNotFound
+}
+
+func LinkAnnotationsForPageNums(fileBytes []byte, pageNums []string) ([]string, error) {
 	annotations, err := api.Annotations(
-		bytes.NewReader(f),
-		[]string{"1"},
+		bytes.NewReader(fileBytes),
+		pageNums,
 		nil,
 	)
 	if err != nil {
 		return nil, err
 	}
-	if len(annotations) == 0 {
-		return nil, errors.New("no annotations")
-	}
 
-	//bytes, _ := json.MarshalIndent(annotations, "", "\t")
-	//w.Write(bytes)
+	if len(annotations) == 0 {
+		return nil, ErrNoAnnotations
+	}
 
 	var annots []string
 	for _, pgAnnots := range annotations {
@@ -102,10 +106,98 @@ func annotations(f []byte, _ *multipart.FileHeader) ([]string, error) {
 	}
 
 	if len(annots) == 0 {
-		return nil, errors.New("no annotations")
+		return nil, ErrNoAnnotations
 	}
 
 	return annots, nil
+}
+
+func GetArxivIdFromMetadata(fileBytes []byte, fileName string) (string, error) {
+	metadata, err := ExtractMetadata(bytes.NewReader(fileBytes), fileName)
+	if err != nil {
+		return "", err
+	}
+
+	bytes, err := io.ReadAll(metadata)
+	if err != nil {
+		return "", err
+	}
+
+	xmp, err := parseMetaInfo(string(bytes))
+	if err != nil {
+		return "", err
+	}
+
+	consolidatedMetadata := xmp.Consolidate()
+
+	arXivURL := strings.TrimSpace(consolidatedMetadata.Identifier)
+	if arXivURL == "" {
+		return "", ErrArxivIdNotFound
+	}
+
+	arXivId, err := arXivIdentifer_NewerIdFormat(arXivURL)
+	if err != nil {
+		return "", ErrArxivIdNotFound
+	}
+
+	return arXivId, nil
+}
+
+func GetArxivIdFromPage1Content(fileBytes []byte, fileName string) (string, error) {
+	content, err := ExtractContent_Page1(bytes.NewReader(fileBytes), fileName)
+	if err != nil {
+		return "", err
+	}
+
+	arXivInfoLine, err := parseContentStreamForArXivId(string(content))
+	if err != nil {
+		return "", ErrArxivIdNotFound
+	}
+
+	arXivInfo, err := ParseArxivLine(arXivInfoLine)
+	if err != nil {
+		return "", ErrArxivIdNotFound
+	}
+
+	return arXivInfo.IDVersion(), nil
+}
+
+func GetArXivId(f []byte, fileName string) (string, error) {
+	if arXivId, err := GetArxivIdFromPdfInfo(f, fileName); err == nil {
+		return arXivId, nil
+	}
+
+	if arXivId, err := GetArxivIdFromAnnotations(f, fileName); err == nil {
+		return arXivId, nil
+
+	}
+
+	if arXivId, err := GetArxivIdFromMetadata(f, fileName); err == nil {
+		return arXivId, nil
+	}
+
+	if arXivId, err := GetArxivIdFromPage1Content(f, fileName); err == nil {
+		return arXivId, nil
+	}
+
+	return "", ErrArxivIdNotFound
+}
+
+func GetArXivId_2(f []byte, fileName string) (string, error) {
+	extractors := []func([]byte, string) (string, error){
+		GetArxivIdFromPdfInfo,
+		GetArxivIdFromAnnotations,
+		GetArxivIdFromMetadata,
+		GetArxivIdFromPage1Content,
+	}
+
+	for _, extractor := range extractors {
+		if arXivId, err := extractor(f, fileName); err == nil {
+			return arXivId, nil
+		}
+	}
+
+	return "", ErrArxivIdNotFound
 }
 
 func uploadFileHandler(w http.ResponseWriter, r *http.Request) {
@@ -156,71 +248,24 @@ func uploadFileHandler(w http.ResponseWriter, r *http.Request) {
 		4. Page 1's Content
 	*/
 
-	if arXivId, err := pdfInfo(f, header); err != nil {
-		fmt.Printf("ERROR PDFINFO: %v\n", err)
-	} else {
-		fmt.Printf("ARXIV ID --PDFINFO-- : %s\n", arXivId)
-	}
-
-	if annots, err := annotations(f, header); err != nil {
-		fmt.Printf("ERROR ANNOTATIONS: %v\n", err)
-	} else {
-		for _, annot := range annots {
-			arXivId, err := arXivIdentifer_NewerIdFormat(annot)
-			if err == nil {
-				fmt.Printf("ARXIV ID --ANNOTATIONS-- : %s\n", arXivId)
-				break
-			}
-		}
-	}
-
-	if metadata, err := ExtractMetadata(bytes.NewReader(f), header.Filename); err != nil {
-		fmt.Printf("ERROR: %v\n", err)
-	} else {
-		bytes, err := io.ReadAll(metadata)
-		if err != nil {
-			fmt.Printf("ERROR: %v\n", err)
-		} else {
-			xmp, err := parseMetaInfo(string(bytes))
-			if err != nil {
-				fmt.Printf("ERROR: %v\n", err)
-			} else {
-				bytes, _ := json.MarshalIndent(xmp, "", "\t")
-				w.Write([]byte("\n\n"))
-				w.Write(bytes)
-				w.Write([]byte("\n\n"))
-
-				consolidatedMetadata := xmp.Consolidate()
-				bytes2, _ := json.MarshalIndent(consolidatedMetadata, "", "\t")
-				w.Write([]byte("\n\n"))
-				w.Write(bytes2)
-				w.Write([]byte("\n\n"))
-
-				if identifer := strings.TrimSpace(consolidatedMetadata.Identifier); identifer != "" {
-					w.Write([]byte("\n\n"))
-					fmt.Fprintf(w, "ARXIV ID: %s", identifer)
-					w.Write([]byte("\n\n"))
-				}
-			}
-		}
-	}
-
-	content, err := ExtractContent_Page1(bytes.NewReader(f), header.Filename)
+	arXivId, err := GetArXivId_2(f, header.Filename)
 	if err != nil {
-		fmt.Printf("ERROR EXTRACT CONTENT PAGE 1: %v\n", err)
+		fmt.Printf("ERROR: %v\n", err)
+		fmt.Fprintf(w, "ERROR: %v\n", err)
 	} else {
-		arXivId, err := parseContentStreamForArXivId(string(content))
-		if err != nil {
-			fmt.Printf("ERROR: %v\n", err)
-		} else {
-			fmt.Printf("ARXIV ID --EXTRACT CONTENT PAGE 1-- : %s\n", arXivId)
+		fmt.Printf("ARXIV ID: %s\n", arXivId)
+		fmt.Fprintf(w, "ARXIV ID: %s\n", arXivId)
+	}
 
-			if arXivInfo, err := ParseArxivLine(arXivId); err != nil {
-				fmt.Printf("ERROR: %v\n", err)
-			} else {
-				fmt.Printf("arXiv: %#v\n", arXivInfo)
-			}
-		}
+	entry, err := simpleSearchAsync(context.Background(), arXivId)
+	if err != nil {
+		fmt.Printf("ERROR ARXIV DETAILS: %v\n", err)
+		fmt.Fprintf(w, "ERROR ARXIV DETAILS: %v\n", err)
+	} else {
+		xmlFeed, _ := xml.MarshalIndent(entry, "", "\t")
+		w.Write([]byte("\n\n"))
+		w.Write([]byte(xmlFeed))
+		w.Write([]byte("\n\n"))
 	}
 
 	// entry, err := simpleSearch(context.Background(), arXivId)
@@ -236,6 +281,15 @@ func uploadFileHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if jsonFeed, err := parseArXivAtomFeed_2("sample_arXiv_atom_feed.xml"); err == nil {
+		w.Write([]byte("\n\n"))
+		w.Write([]byte(jsonFeed))
+		w.Write([]byte("\n\n"))
+
+	} else {
+		fmt.Printf("ERROR: %v\n", err)
+	}
+
+	if jsonFeed, err := parseArXivAtomFeed("sample_search_query_atom_feed.xml"); err == nil {
 		w.Write([]byte("\n\n"))
 		w.Write([]byte(jsonFeed))
 		w.Write([]byte("\n\n"))
@@ -422,8 +476,8 @@ func ExtractMetadata(rs io.ReadSeeker, fileName string) (io.Reader, error) {
 	return io.MultiReader(readers...), nil
 }
 
-func simpleSearch(ctx context.Context, arXivId string) (*atom.Entry, error) {
-	resChan, cancel, err := arxiv.Search(ctx, &arxiv.Query{
+func simpleSearchAsync(ctx context.Context, arXivId string) (*atom.Entry, error) {
+	resChan, cancel, err := arxiv.SearchAsync(ctx, &arxiv.Query{
 		ArticleIDs: []string{arXivId},
 	})
 	if err != nil {
