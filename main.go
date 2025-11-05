@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"html/template"
@@ -257,46 +256,53 @@ func uploadFileHandler(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "ARXIV ID: %s\n", arXivId)
 	}
 
-	entry, err := simpleSearchAsync(context.Background(), arXivId)
+	q := &arxiv.Query{
+		ArticleIDs: []string{arXivId},
+	}
+	bytes, err := arxiv.Search(context.Background(), q)
 	if err != nil {
 		fmt.Printf("ERROR ARXIV DETAILS: %v\n", err)
 		fmt.Fprintf(w, "ERROR ARXIV DETAILS: %v\n", err)
 	} else {
-		xmlFeed, _ := xml.MarshalIndent(entry, "", "\t")
-		w.Write([]byte("\n\n"))
-		w.Write([]byte(xmlFeed))
-		w.Write([]byte("\n\n"))
+		if feed, err := ParseArXivAtomFeed(string(bytes)); err == nil {
+			feedStr, _ := MarshalAtomFeed(feed)
+			w.Write([]byte("\n\n"))
+			w.Write([]byte(feedStr))
+			w.Write([]byte("\n\n"))
+		}
 	}
 
 	// entry, err := simpleSearch(context.Background(), arXivId)
 	// _ = xml.NewEncoder(w).Encode(entry)
 
-	if jsonFeed, err := parseArXivAtomFeed("sample_arXiv_atom_feed.xml"); err == nil {
-		w.Write([]byte("\n\n"))
-		w.Write([]byte(jsonFeed))
-		w.Write([]byte("\n\n"))
+	/*
+		if jsonFeed, err := parseArXivAtomFeed("sample_arXiv_atom_feed.xml"); err == nil {
+			w.Write([]byte("\n\n"))
+			w.Write([]byte(jsonFeed))
+			w.Write([]byte("\n\n"))
 
-	} else {
-		fmt.Printf("ERROR: %v\n", err)
-	}
+		} else {
+			fmt.Printf("ERROR: %v\n", err)
+		}
 
-	if jsonFeed, err := parseArXivAtomFeed_2("sample_arXiv_atom_feed.xml"); err == nil {
-		w.Write([]byte("\n\n"))
-		w.Write([]byte(jsonFeed))
-		w.Write([]byte("\n\n"))
+		if jsonFeed, err := parseArXivAtomFeed_2("sample_arXiv_atom_feed.xml"); err == nil {
+			w.Write([]byte("\n\n"))
+			w.Write([]byte(jsonFeed))
+			w.Write([]byte("\n\n"))
 
-	} else {
-		fmt.Printf("ERROR: %v\n", err)
-	}
+		} else {
+			fmt.Printf("ERROR: %v\n", err)
+		}
 
-	if jsonFeed, err := parseArXivAtomFeed("sample_search_query_atom_feed.xml"); err == nil {
-		w.Write([]byte("\n\n"))
-		w.Write([]byte(jsonFeed))
-		w.Write([]byte("\n\n"))
+		if jsonFeed, err := parseArXivAtomFeed("sample_search_query_atom_feed.xml"); err == nil {
+			w.Write([]byte("\n\n"))
+			w.Write([]byte(jsonFeed))
+			w.Write([]byte("\n\n"))
 
-	} else {
-		fmt.Printf("ERROR: %v\n", err)
-	}
+		} else {
+			fmt.Printf("ERROR: %v\n", err)
+		}
+	*/
 }
 
 func parseArXivAtomFeed(fileName string) (string, error) {
